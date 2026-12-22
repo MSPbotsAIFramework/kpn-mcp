@@ -136,3 +136,25 @@ def _safe_json(response: httpx.Response) -> dict | str | None:
         return response.json()
     except ValueError:
         return response.text or None
+
+
+class GeneratedClient:
+    """Adapter for the spec-generated tools (tools/generated.py).
+
+    Wraps a per-request KpnApiClient, closes it after each call and returns only the response body.
+    Only GET is supported (every operation of the disturbance-check spec is a read); anything else is
+    refused with 405 instead of being sent, so a write can never be replayed by the retry loop.
+    """
+
+    def __init__(self, client: KpnApiClient) -> None:
+        self._client = client
+
+    async def request(self, method: str, path: str, *, params: dict | None = None,
+                      headers: dict[str, str] | None = None, **_unused: Any) -> Any:
+        if method.upper() != "GET" or _unused or not path.startswith("/"):
+            raise KpnApiError(405, None, "Unsupported request shape")
+        async with self._client:
+            response = await self._client._request("GET", path, params=params or None)
+        if response.status_code == 204 or not response.content:
+            return None
+        return response.json()
