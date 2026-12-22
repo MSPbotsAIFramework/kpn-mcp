@@ -18,7 +18,7 @@ from starlette.routing import Route
 
 from kpn_mcp.config import settings
 from kpn_mcp.server import CredentialHeaderMiddleware, client_factory, create_mcp_server
-from kpn_mcp.tools import identity, network
+from kpn_mcp.tools import explicit, identity, network
 
 
 async def health(request: Request) -> JSONResponse:
@@ -53,7 +53,7 @@ def build_app(check_grant=None) -> CredentialHeaderMiddleware:
 
 
 def main() -> None:
-    uvicorn.run(build_app(), host=settings.mcp_http_host, port=settings.mcp_http_port)
+    uvicorn.run(build_app(check_grant=explicit.opened), host=settings.mcp_http_host, port=settings.mcp_http_port)
 
 
 if __name__ == "__main__":
