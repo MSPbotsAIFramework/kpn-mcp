@@ -223,9 +223,9 @@ async def test_check_sim_swap_unknown_number_is_not_found(mcp_app, kpn_http):
         (404, "not_found", False),
         (409, "upstream_error", True),
         (429, "rate_limited", True),
-        (500, "upstream_error", True),
-        (503, "upstream_error", True),
-        (504, "upstream_error", True),
+        (500, "upstream_error", False),  # POST outcome unknown: never retryable
+        (503, "upstream_error", False),
+        (504, "upstream_error", False),
     ],
 )
 async def test_error_mapping_table(mcp_app, kpn_http, status_code, expected_code, expected_retryable):
@@ -253,4 +253,59 @@ async def test_error_mapping_connect_timeout(mcp_app, kpn_http, monkeypatch):
         result = await _call(mcp_app, "kpn_check_sim_swap", {"phone_number": "+31612345678"})
 
     assert result["error"]["code"] == "upstream_error"
-    assert result["error"]["retryable"] is True
+    assert result["error"]["retryable"] is False
+    assert "may already have been carried out" in result["error"]["message"]
+
+
+SIM = ("kpn_check_sim_swap", {"phone_number": "+31612345678"})
+
+
+@pytest.mark.parametrize("status", [500, 502, 503])
+async def test_post_is_sent_once_and_outcome_unknown(mcp_app, kpn_http, status):
+    kpn_http.set([_response(status, {"message": "boom"}) for _ in range(3)])
+    with credentials():
+        result = await _call(mcp_app, *SIM)
+    err = result["error"]
+    assert err["retryable"] is False and "may already have been carried out" in err["message"]
+    assert "check first" in err["message"].lower()
+    assert len(kpn_http.calls) == 1
+
+
+async def test_post_429_not_carried_out_and_sent_once(mcp_app, kpn_http):
+    kpn_http.set([_response(429, {}) for _ in range(3)])
+    with credentials():
+        result = await _call(mcp_app, *SIM)
+    err = result["error"]
+    assert err["retryable"] is True and "Not carried out" in err["message"] and "again" in err["message"]
+    assert len(kpn_http.calls) == 1
+
+
+async def test_4xx_shows_vendor_reason(mcp_app, kpn_http):
+    kpn_http.set(_response(422, {"message": "phoneNumber is not a valid MSISDN"}))
+    with credentials():
+        result = await _call(mcp_app, *SIM)
+    assert "phoneNumber is not a valid MSISDN" in result["error"]["message"]
+    assert result["error"]["retryable"] is False
+
+
+@pytest.mark.parametrize("status", [301, 307, 308])
+async def test_redirect_is_not_followed_and_is_unknown(mcp_app, kpn_http, status):
+    kpn_http.set([_response(status, None, {"location": "http://elsewhere/"})])
+    with credentials():
+        result = await _call(mcp_app, *SIM)
+    assert result["error"]["retryable"] is False and "may already" in result["error"]["message"]
+    assert len(kpn_http.calls) == 1
+
+
+async def test_empty_answer_is_unknown_not_a_crash(mcp_app, kpn_http):
+    kpn_http.set(httpx.Response(200, content=b"", request=httpx.Request("POST", "http://x")))
+    with credentials():
+        result = await _call(mcp_app, *SIM)
+    assert result["error"]["retryable"] is False and "may already" in result["error"]["message"]
+
+
+async def test_get_still_retries_5xx(mcp_app, kpn_http):
+    kpn_http.set([_response(503, {}), _response(200, {"broadband": []})])
+    with credentials():
+        result = await _call(mcp_app, "kpn_check_disturbance", {"zip_code": "1234AB", "house_number": 1})
+    assert result["has_disturbance"] is False and len(kpn_http.calls) == 2

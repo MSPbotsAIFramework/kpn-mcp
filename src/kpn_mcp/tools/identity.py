@@ -35,7 +35,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], KpnApiClient | None]) ->
             try:
                 raw = await client.check_sim_swap(phone_number)
             except KpnApiError as exc:
-                code, message, retryable = map_kpn_error(exc)
+                code, message, retryable = map_kpn_error(exc, post=True)
                 return error_envelope(code, message, retryable)
 
         return dumps({"latest_sim_change": raw.get("latestSimChange")})

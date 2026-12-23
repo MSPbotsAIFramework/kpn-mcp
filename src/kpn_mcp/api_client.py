@@ -27,11 +27,13 @@ _RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 class KpnApiError(Exception):
     """Carries KPN's status code and parsed error body for the tools layer to map."""
 
-    def __init__(self, status_code: int, body: dict | str | None, message: str) -> None:
+    def __init__(self, status_code: int, body: dict | str | None, message: str, sent: bool = True) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.body = body
         self.message = message
+        # False when the failure happened before the request itself left (OAuth token step).
+        self.sent = sent
 
 
 class KpnApiClient:
@@ -65,23 +67,25 @@ class KpnApiClient:
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         last_response: httpx.Response | None = None
+        # Only a GET is repeated; a POST is sent exactly once, whatever the outcome.
+        retry = method.upper() == "GET"
         for attempt in range(_MAX_RETRIES + 1):
             try:
                 headers = await self._bearer_headers()
             except KpnAuthError as exc:
-                raise KpnApiError(exc.status_code or 401, None, exc.message) from exc
+                raise KpnApiError(exc.status_code, exc.body, exc.message, sent=False) from exc
 
             try:
-                response = await self._http.request(method, path, headers=headers, **kwargs)
+                response = await self._http.request(method, path, headers=headers, follow_redirects=False, **kwargs)
             except httpx.HTTPError as exc:
-                if attempt < _MAX_RETRIES:
+                if retry and attempt < _MAX_RETRIES:
                     await asyncio.sleep(_backoff_seconds(attempt))
                     continue
-                raise KpnApiError(0, None, f"Request to KPN failed: {exc}") from exc
+                raise KpnApiError(0, None, f"Request to KPN failed: {type(exc).__name__}: {exc}") from exc
 
-            if response.status_code in _RETRYABLE_STATUS_CODES and attempt < _MAX_RETRIES:
+            if retry and response.status_code in _RETRYABLE_STATUS_CODES and attempt < _MAX_RETRIES:
                 retry_after = response.headers.get("Retry-After")
-                await asyncio.sleep(float(retry_after) if retry_after else _backoff_seconds(attempt))
+                await asyncio.sleep(_retry_delay(retry_after, attempt))
                 last_response = response
                 continue
 
@@ -89,10 +93,20 @@ class KpnApiClient:
             break
 
         assert last_response is not None
-        if last_response.status_code >= 400:
+        if last_response.status_code >= 300:  # redirects are never followed
             body = _safe_json(last_response)
             raise KpnApiError(last_response.status_code, body, f"KPN returned {last_response.status_code}")
         return last_response
+
+    @staticmethod
+    def _json(response: httpx.Response) -> dict:
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            raise KpnApiError(502, None, "KPN answered with an empty or unreadable body")
+        return data
 
     async def check_disturbance(self, zip_code: str, house_number: int) -> dict:
         response = await self._request(
@@ -100,7 +114,7 @@ class KpnApiClient:
             "/network/kpn/disturbance-check/address",
             params={"zip_code": zip_code, "house_number": house_number},
         )
-        return response.json()
+        return self._json(response)
 
     async def check_internet_speed(
         self, zip_code: str, house_number: int, house_number_extension: str
@@ -116,7 +130,7 @@ class KpnApiClient:
             "/network/kpn/internet-speed-check/offer",
             json={"service_address": service_address},
         )
-        return response.json()
+        return self._json(response)
 
     async def check_sim_swap(self, phone_number: str) -> dict:
         response = await self._request(
@@ -124,7 +138,14 @@ class KpnApiClient:
             "/kpn/sim-swap",
             json={"phoneNumber": phone_number},
         )
-        return response.json()
+        return self._json(response)
+
+
+def _retry_delay(retry_after: str | None, attempt: int) -> float:
+    try:
+        return min(float(retry_after), 30.0) if retry_after else _backoff_seconds(attempt)
+    except ValueError:  # an HTTP-date
+        return _backoff_seconds(attempt)
 
 
 def _backoff_seconds(attempt: int) -> float:
@@ -157,4 +178,7 @@ class GeneratedClient:
             response = await self._client._request("GET", path, params=params or None)
         if response.status_code == 204 or not response.content:
             return None
-        return response.json()
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise KpnApiError(502, None, "KPN answered with an unreadable body") from exc

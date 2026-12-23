@@ -78,7 +78,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], KpnApiClient | None]) ->
             try:
                 raw = await client.check_internet_speed(zip_code, house_number, house_number_extension)
             except KpnApiError as exc:
-                code, message, retryable = map_kpn_error(exc)
+                code, message, retryable = map_kpn_error(exc, post=True)
                 return error_envelope(code, message, retryable)
 
         available = raw.get("available_on_address", {}) or {}
