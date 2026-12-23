@@ -27,10 +27,11 @@ _EXPIRY_SAFETY_MARGIN_SECONDS = 30
 class KpnAuthError(Exception):
     """Raised when KPN's OAuth token endpoint rejects the credentials or fails."""
 
-    def __init__(self, status_code: int, message: str) -> None:
+    def __init__(self, status_code: int, message: str, body: object = None) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.message = message
+        self.body = body
 
 
 @dataclass
@@ -67,17 +68,25 @@ async def get_access_token(client: httpx.AsyncClient, client_id: str, client_sec
             auth=(client_id, client_secret),
         )
     except httpx.HTTPError as exc:
-        raise KpnAuthError(0, f"KPN token endpoint request failed: {exc}") from exc
+        raise KpnAuthError(0, f"KPN token endpoint request failed: {type(exc).__name__}: {exc}") from exc
 
-    if response.status_code >= 400:
+    if response.status_code >= 300:
+        try:
+            err_body = response.json()
+        except ValueError:
+            err_body = response.text or None
         raise KpnAuthError(
             response.status_code,
             f"KPN token endpoint returned {response.status_code}",
+            err_body,
         )
 
-    body = response.json()
-    access_token = body["access_token"]
-    expires_in = float(body.get("expires_in", 300))
+    try:
+        body = response.json()
+        access_token = body["access_token"]
+        expires_in = float(body.get("expires_in", 300))
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise KpnAuthError(502, "KPN token endpoint answered without a usable token") from exc
     expires_at = now + max(expires_in - _EXPIRY_SAFETY_MARGIN_SECONDS, 1.0)
     _token_cache[key] = _CachedToken(access_token=access_token, expires_at=expires_at)
     return access_token
