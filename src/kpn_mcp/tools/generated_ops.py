@@ -52,6 +52,6 @@ DROP_PATTERN = (
     r"|(^|[_\- ])(url|uri)([_\- ]|$)|url$|uri$|external" + _S + r"link|links?$|^links?[_\- ]|href|published" + _S + r"id|report" + _S + r"access"
     r"|token|secret|passw|api" + _S + r"key|access" + _S + r"key|private" + _S + r"key"
     r"|request" + _S + r"body|automation" + _S + r"params|uri" + _S + r"params|(^|[_\- ])(command|script|trace|logs?)([_\- ]|$)|connection" + _S + r"string"
-    r"|e" + _S + r"mail|phone|mobile|user" + _S + r"name|(^|[_\- ])login"
+    r"|e" + _S + r"mail(?!" + _S + r"count)|phone|mobile" + _S + r"(number|no|nr|phone)|user" + _S + r"name|(^|[_\- ])login"
 )
 UNTESTED = True  # no live KPN account has called the generated tool yet

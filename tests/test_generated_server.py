@@ -106,3 +106,14 @@ async def test_description_marks_untested_and_header_gate():
     tools = [t for t in await build_mcp(check_grant=lambda n: True).list_tools() if t.name == NAME]
     assert "[not yet tested with a live account]" in tools[0].description
     assert "confirm" not in json.dumps(tools[0].inputSchema)
+
+
+def test_mobile_disturbance_array_is_kept():
+    from kpn_mcp.tools import generated
+
+    raw = {"broadband": [], "mobile": [{"id": "2", "state": "open", "mobile_number": "+31612345678",
+                                         "communicated_customers_email_count": 3}], "fixed": [], "generic": []}
+    out = generated.slim(raw)
+    assert out["mobile"][0]["state"] == "open"
+    assert "mobile_number" not in out["mobile"][0]
+    assert out["mobile"][0]["communicated_customers_email_count"] == 3
