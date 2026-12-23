@@ -18,17 +18,33 @@ from starlette.routing import Route
 
 from kpn_mcp.config import settings
 from kpn_mcp.server import CredentialHeaderMiddleware, client_factory, create_mcp_server
-from kpn_mcp.tools import identity, network
+from kpn_mcp.tools import explicit, identity, network
 
 
 async def health(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
-def build_app() -> CredentialHeaderMiddleware:
+def build_mcp(check_grant=None):
     mcp = create_mcp_server()
     network.register(mcp, client_factory)
     identity.register(mcp, client_factory)
+
+    # Spec-generated tools: each needs an explicit grant (_meta.requiresExplicitGrant) and none is registered
+    # unless the platform supplies check_grant.
+    from kpn_mcp.api_client import GeneratedClient
+    from kpn_mcp.tools import generated
+
+    def _generated_client() -> GeneratedClient | None:
+        c = client_factory()
+        return GeneratedClient(c) if c is not None else None
+
+    generated.register(mcp, _generated_client, check_grant=check_grant)
+    return mcp
+
+
+def build_app(check_grant=None) -> CredentialHeaderMiddleware:
+    mcp = build_mcp(check_grant)
 
     app = mcp.streamable_http_app()
     app.router.routes.insert(0, Route("/health", health, methods=["GET"]))
@@ -37,7 +53,7 @@ def build_app() -> CredentialHeaderMiddleware:
 
 
 def main() -> None:
-    uvicorn.run(build_app(), host=settings.mcp_http_host, port=settings.mcp_http_port)
+    uvicorn.run(build_app(check_grant=explicit.opened), host=settings.mcp_http_host, port=settings.mcp_http_port)
 
 
 if __name__ == "__main__":
