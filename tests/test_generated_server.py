@@ -91,3 +91,18 @@ async def test_adapter_refuses_writes():
     with pytest.raises(KpnApiError) as e:
         await GeneratedClient(KpnApiClient("id", "secret")).request("POST", "/x", json_body={})
     assert e.value.status_code == 405
+
+
+def test_drop_pattern_forms_and_untested_note():
+    from kpn_mcp.tools import generated as g
+
+    out = g.slim({"apiKey": "x", "api-key": "x", "Phone Number": "1", "userName": "u", "customField1": 1,
+                  "externalLink": "l", "costCentre": "c", "ok": 1, "nested": [{"E-Mail": "a", "kept": 2}]})
+    assert out == {"costCentre": "c", "ok": 1, "nested": [{"kept": 2}]}
+
+
+@pytest.mark.asyncio
+async def test_description_marks_untested_and_header_gate():
+    tools = [t for t in await build_mcp(check_grant=lambda n: True).list_tools() if t.name == NAME]
+    assert "[not yet tested with a live account]" in tools[0].description
+    assert "confirm" not in json.dumps(tools[0].inputSchema)
